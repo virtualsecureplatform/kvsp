@@ -1,10 +1,11 @@
 read_slang --top ChrysoberylKVSP ../../Chrysoberyl/target/chrysoberyl.sv ChrysoberylKVSP.sv
 hierarchy -check -top ChrysoberylKVSP
 proc; opt; fsm; opt; memory; opt
-async2sync; dffunmap; opt
+async2sync; opt
 techmap; opt
 flatten
-abc -g gates,MUX
+dfflegalize -cell $_SDFF_PP0_ 01 -cell $_SDFF_PP1_ 01
+abc -g gates,MUX -script +strash;balance;rewrite;refactor;balance;rewrite,-z;balance;refactor,-z;balance;dch,-f;map
 dfflegalize -cell $_DFF_P_ 01
 opt_expr; opt_clean
 clean -purge

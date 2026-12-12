@@ -16,6 +16,10 @@ def main():
     parser.add_argument('--num-gpu', type=int, default=1)
     parser.add_argument('--secret-key', type=Path)
     parser.add_argument('--evalkey', type=Path)
+    parser.add_argument('--test-rns32', action='store_true',
+                        help='Also verify Tangor gpu_rns32 Discrete-CKKS RAM on ram-depth8')
+    parser.add_argument('--tutti-keygen', type=Path,
+                        help='Optional tangor-tutti-keygen path to also verify gpu_tutti on ram-depth8')
     args = parser.parse_args()
     if bool(args.secret_key) != bool(args.evalkey):
         parser.error('--secret-key and --evalkey must be supplied together')
@@ -27,8 +31,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='kvsp-cufhepp-smoke-') as directory:
         work = Path(directory)
 
-        def run(*command):
-            result = subprocess.run(list(map(str, command)), cwd=work, env=env,
+        def run(*command, extra_env=None):
+            cmd_env = env if not extra_env else {**env, **extra_env}
+            result = subprocess.run(list(map(str, command)), cwd=work, env=cmd_env,
                                     text=True, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE)
             if result.returncode:
@@ -51,6 +56,10 @@ def main():
             secret, evaluation = work / 'secret.key', work / 'evaluation.key'
             run(packet, 'genkey', '--type', 'tfhepp', '-o', secret)
             run(packet, 'genevalkey', '-i', secret, '-o', evaluation)
+        tutti_key = None
+        if args.tutti_keygen:
+            tutti_key = work / 'evaluation.key.tutti'
+            run(args.tutti_keygen.resolve(), '-i', secret, '-o', tutti_key)
         cases = [
             ('adder', root / 'Iyokan/test/config-toml/addr-4bit.toml', 1,
              entry('bits', 'A', 4, [12]) + entry('bits', 'B', 4, [10])),
@@ -110,14 +119,33 @@ out_rdata_width = 8
                 raise RuntimeError(f'{name}: plain emulator produced no output bits')
             if name == 'adder' and reference['bits'].get('out') != (4, [6]):
                 raise RuntimeError(f'adder oracle must return 12 + 10 mod 16 = 6: {reference}')
-            for label, binary, flags in (
-                ('cpu', cpu, []),
-                ('gpu', gpu, ['--enable-gpu', '--num-gpu', args.num_gpu]),
-            ):
+            runs = [
+                ('cpu', cpu, [], None),
+                ('gpu', gpu, ['--enable-gpu', '--num-gpu', args.num_gpu], None),
+            ]
+            if name == 'ram-depth8' and args.test_rns32:
+                runs.append((
+                    'gpu-rns32', gpu,
+                    ['--enable-gpu', '--num-gpu', args.num_gpu],
+                    {
+                        'TANGOR_RAM_BACKEND': 'gpu_rns32',
+                        'TANGOR_RNS32_SECRET_KEY': str(secret),
+                    },
+                ))
+            if name == 'ram-depth8' and tutti_key is not None:
+                runs.append((
+                    'gpu-tutti', gpu,
+                    ['--enable-gpu', '--num-gpu', args.num_gpu],
+                    {
+                        'TANGOR_RAM_BACKEND': 'gpu_tutti',
+                        'TANGOR_TUTTI_KEY': str(tutti_key),
+                    },
+                ))
+            for label, binary, flags, extra_env in runs:
                 output = work / f'{name}.{label}.out'
                 decoded = work / f'{name}.{label}.plain'
                 run(binary, 'tfhe', *common, '--evalkey', evaluation,
-                    '-i', encrypted, '-o', output, *flags)
+                    '-i', encrypted, '-o', output, *flags, extra_env=extra_env)
                 run(packet, 'dec', '--key', secret, '-i', output, '-o', decoded)
                 actual = unpack(decoded)
                 if actual != reference:

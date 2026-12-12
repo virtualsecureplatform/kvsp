@@ -169,27 +169,75 @@ func validateRamBackend(name string) (string, error) {
 	}
 	normalized := strings.ToLower(name)
 	switch normalized {
-	case "auto", "ckks", "tutti", "gpu_tutti", "gpu_tfhe", "cpu_tutti", "cpu_tfhe", "legacy":
+	case "auto", "ckks", "rns32", "gpu_rns32", "rns32_ckks", "gpu_rns32_ckks", "tutti", "gpu_tutti", "gpu_ckks", "gpu_tfhe", "cpu_tutti", "cpu_ckks", "cpu_tfhe", "legacy":
 		return normalized, nil
 	default:
-		return "", fmt.Errorf("unknown RAM backend %q (expected auto, ckks, tutti, gpu_tutti, gpu_tfhe, cpu_tutti, cpu_tfhe, or legacy)", name)
+		return "", fmt.Errorf("unknown RAM backend %q (expected auto, ckks, rns32, gpu_rns32, tutti, gpu_tutti, gpu_tfhe, cpu_tutti, cpu_tfhe, or legacy)", name)
 	}
 }
 
-func buildTangorRamEnv(ramBackend, tuttiKey string) ([]string, error) {
-	if (ramBackend != "" || tuttiKey != "") && evaluatorBackend != "tangor" {
-		return nil, errors.New("--ram-backend and --tutti-key are only supported with --backend tangor")
+func validateRns32Slots(slots uint) error {
+	if slots == 0 {
+		return nil
 	}
-	normalized, err := validateRamBackend(ramBackend)
+	if slots > 16384 || (slots&(slots-1)) != 0 {
+		return fmt.Errorf("invalid --rns32-slots value %d (expected 0 for auto or a power of 2 in [1, 16384])", slots)
+	}
+	return nil
+}
+
+func validateRns32CudaGraph(val string) (string, error) {
+	if val == "" {
+		return "", nil
+	}
+	normalized := strings.ToLower(val)
+	switch normalized {
+	case "1", "0", "true", "false", "on", "off", "yes", "no":
+		return normalized, nil
+	default:
+		return "", fmt.Errorf("invalid --rns32-cuda-graph value %q (expected 1/0 or true/false)", val)
+	}
+}
+
+type tangorRamOptions struct {
+	RamBackend     string
+	TuttiKey       string
+	Rns32SecretKey string
+	Rns32Slots     uint
+	Rns32CudaGraph string
+}
+
+func buildTangorRamEnv(opts tangorRamOptions) ([]string, error) {
+	hasAny := opts.RamBackend != "" || opts.TuttiKey != "" || opts.Rns32SecretKey != "" || opts.Rns32Slots != 0 || opts.Rns32CudaGraph != ""
+	if hasAny && evaluatorBackend != "tangor" {
+		return nil, errors.New("--ram-backend, --tutti-key, --rns32-secret-key, --rns32-slots, and --rns32-cuda-graph are only supported with --backend tangor")
+	}
+	normalizedBackend, err := validateRamBackend(opts.RamBackend)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateRns32Slots(opts.Rns32Slots); err != nil {
+		return nil, err
+	}
+	normalizedCudaGraph, err := validateRns32CudaGraph(opts.Rns32CudaGraph)
 	if err != nil {
 		return nil, err
 	}
 	var env []string
-	if normalized != "" {
-		env = append(env, "TANGOR_RAM_BACKEND="+normalized)
+	if normalizedBackend != "" {
+		env = append(env, "TANGOR_RAM_BACKEND="+normalizedBackend)
 	}
-	if tuttiKey != "" {
-		env = append(env, "TANGOR_TUTTI_KEY="+tuttiKey)
+	if opts.TuttiKey != "" {
+		env = append(env, "TANGOR_TUTTI_KEY="+opts.TuttiKey)
+	}
+	if opts.Rns32SecretKey != "" {
+		env = append(env, "TANGOR_RNS32_SECRET_KEY="+opts.Rns32SecretKey)
+	}
+	if opts.Rns32Slots != 0 {
+		env = append(env, "TANGOR_RNS32_SLOTS="+fmt.Sprint(opts.Rns32Slots))
+	}
+	if normalizedCudaGraph != "" {
+		env = append(env, "TANGOR_RNS32_CUDA_GRAPH="+normalizedCudaGraph)
 	}
 	return env, nil
 }
@@ -1038,8 +1086,11 @@ func doRun() error {
 		numGPU           = fs.Uint("g", 0, "Number of GPUs (Unspecify or set 0 for CPU mode)")
 		snapshotFileName = fs.String("snapshot", "", "Snapshot file name to write in")
 		quiet            = fs.Bool("quiet", false, "Be quiet")
-		ramBackend       = fs.String("ram-backend", "", "Tangor RAM backend: auto, gpu_tutti, gpu_tfhe, cpu_tutti, cpu_tfhe, or legacy")
+		ramBackend       = fs.String("ram-backend", "", "Tangor RAM backend: auto, ckks, rns32, gpu_rns32, tutti, gpu_tutti, gpu_tfhe, cpu_tutti, cpu_tfhe, or legacy")
 		tuttiKeyFile     = fs.String("tutti-key", "", "Path to Tangor TUTTI CKKS RAM refresh key (default: <bkey>.tutti if present)")
+		rns32SecretKey   = fs.String("rns32-secret-key", "", "Path to TFHEpp secret key for Tangor RNS32 Discrete-CKKS GPU RAM (opt-in)")
+		rns32Slots       = fs.Uint("rns32-slots", 0, "Power-of-2 batch size in [1, 16384] for Tangor RNS32 Discrete-CKKS GPU RAM (0 = auto)")
+		rns32CudaGraph   = fs.String("rns32-cuda-graph", "", "CUDA Graph capture for Tangor RNS32 CKKS RAM: 1 or 0 (default: Tangor default / env)")
 		iyokanArgs       arrayFlags
 	)
 	cpuName, cahpCPUName := addCPUFlags(fs)
@@ -1052,7 +1103,13 @@ func doRun() error {
 	if err := selectBackend(*backend); err != nil {
 		return err
 	}
-	extraEnv, err := buildTangorRamEnv(*ramBackend, *tuttiKeyFile)
+	extraEnv, err := buildTangorRamEnv(tangorRamOptions{
+		RamBackend:     *ramBackend,
+		TuttiKey:       *tuttiKeyFile,
+		Rns32SecretKey: *rns32SecretKey,
+		Rns32Slots:     *rns32Slots,
+		Rns32CudaGraph: *rns32CudaGraph,
+	})
 	if err != nil {
 		return err
 	}
@@ -1093,8 +1150,11 @@ func doResume() error {
 		numGPU           = fs.Uint("g", 0, "Number of GPUs (Unspecify or set 0 for CPU mode)")
 		snapshotFileName = fs.String("snapshot", "", "Snapshot file name to write in")
 		quiet            = fs.Bool("quiet", false, "Be quiet")
-		ramBackend       = fs.String("ram-backend", "", "Tangor RAM backend: auto, gpu_tutti, gpu_tfhe, cpu_tutti, cpu_tfhe, or legacy")
+		ramBackend       = fs.String("ram-backend", "", "Tangor RAM backend: auto, ckks, rns32, gpu_rns32, tutti, gpu_tutti, gpu_tfhe, cpu_tutti, cpu_tfhe, or legacy")
 		tuttiKeyFile     = fs.String("tutti-key", "", "Path to Tangor TUTTI CKKS RAM refresh key (default: <bkey>.tutti if present)")
+		rns32SecretKey   = fs.String("rns32-secret-key", "", "Path to TFHEpp secret key for Tangor RNS32 Discrete-CKKS GPU RAM (opt-in)")
+		rns32Slots       = fs.Uint("rns32-slots", 0, "Power-of-2 batch size in [1, 16384] for Tangor RNS32 Discrete-CKKS GPU RAM (0 = auto)")
+		rns32CudaGraph   = fs.String("rns32-cuda-graph", "", "CUDA Graph capture for Tangor RNS32 CKKS RAM: 1 or 0 (default: Tangor default / env)")
 		iyokanArgs       arrayFlags
 	)
 	backend := addBackendFlag(fs)
@@ -1106,7 +1166,13 @@ func doResume() error {
 	if err := selectBackend(*backend); err != nil {
 		return err
 	}
-	extraEnv, err := buildTangorRamEnv(*ramBackend, *tuttiKeyFile)
+	extraEnv, err := buildTangorRamEnv(tangorRamOptions{
+		RamBackend:     *ramBackend,
+		TuttiKey:       *tuttiKeyFile,
+		Rns32SecretKey: *rns32SecretKey,
+		Rns32Slots:     *rns32Slots,
+		Rns32CudaGraph: *rns32CudaGraph,
+	})
 	if err != nil {
 		return err
 	}
