@@ -82,3 +82,39 @@ func TestSelectBackend(t *testing.T) {
 		t.Fatal("selectBackend accepted an unknown backend")
 	}
 }
+
+func TestDefaultTuttiKeyPath(t *testing.T) {
+	if got := defaultTuttiKeyPath("bootstrapping.key"); got != "bootstrapping.key.tutti" {
+		t.Fatalf("defaultTuttiKeyPath = %q, want bootstrapping.key.tutti", got)
+	}
+}
+
+func TestBuildTangorRamEnv(t *testing.T) {
+	previous := evaluatorBackend
+	t.Cleanup(func() { evaluatorBackend = previous })
+
+	evaluatorBackend = "tangor"
+	env, err := buildTangorRamEnv("GPU_TUTTI", "/tmp/eval.key.tutti")
+	if err != nil {
+		t.Fatalf("buildTangorRamEnv: %v", err)
+	}
+	want := []string{
+		"TANGOR_RAM_BACKEND=gpu_tutti",
+		"TANGOR_TUTTI_KEY=/tmp/eval.key.tutti",
+	}
+	if !reflect.DeepEqual(env, want) {
+		t.Fatalf("buildTangorRamEnv = %#v, want %#v", env, want)
+	}
+
+	if _, err := buildTangorRamEnv("invalid", ""); err == nil {
+		t.Fatal("buildTangorRamEnv accepted an unknown RAM backend")
+	}
+
+	evaluatorBackend = "iyokan"
+	if _, err := buildTangorRamEnv("gpu_tutti", ""); err == nil {
+		t.Fatal("buildTangorRamEnv accepted --ram-backend with iyokan backend")
+	}
+	if _, err := buildTangorRamEnv("", "/tmp/eval.key.tutti"); err == nil {
+		t.Fatal("buildTangorRamEnv accepted --tutti-key with iyokan backend")
+	}
+}

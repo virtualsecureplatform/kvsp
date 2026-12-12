@@ -15,6 +15,7 @@ TANGOR_SOURCE_ABS := $(abspath $(TANGOR_SOURCE))
 IYOKAN_CMAKE_ARGS ?=
 # Extra arguments passed to Tangor's CMake configure step. With ENABLE_CUDA=1,
 # cuFHEpp CUDA workers join TFHEpp CPU workers in Tangor's StarPU gate graph.
+TANGOR_USE_BUNDLED_STARPU ?= ON
 TANGOR_CMAKE_ARGS ?=
 
 .PHONY: all prepare kvsp iyokan iyokan-avx2 iyokan-avx512 tangor tangor-avx2 tangor-avx512 cahp-sim yosys cahp-ruby cahp-pearl alexandrite chrysoberyl llvm-cahp cahp-rt alexandrite-rt coremark-matrix coremark-matrix-run clean
@@ -59,13 +60,13 @@ iyokan-avx2: prepare
 	@echo "Building Iyokan (AVX2, -march=x86-64-v3, USE_AVX512=OFF)..."
 	mkdir -p $(BUILDDIR)/Iyokan-avx2
 	cd $(BUILDDIR)/Iyokan-avx2 && \
-		if [ ! -f CMakeCache.txt ]; then cmake \
+		cmake \
 			-DCMAKE_BUILD_TYPE="Release" \
 			-DIYOKAN_ENABLE_CUDA=$(ENABLE_CUDA) \
 			-DIYOKAN_MARCH=x86-64-v3 \
 			-DUSE_AVX512=OFF \
 			$(IYOKAN_CMAKE_ARGS) \
-			"$(IYOKAN_SOURCE_ABS)"; fi && \
+			"$(IYOKAN_SOURCE_ABS)" && \
 		$(MAKE) iyokan iyokan-packet
 	cp -a $(BUILDDIR)/Iyokan-avx2/bin/iyokan $(BUILDDIR)/bin/iyokan-avx2
 	cp -a $(BUILDDIR)/Iyokan-avx2/bin/iyokan-packet $(BUILDDIR)/bin/iyokan-packet-avx2
@@ -74,12 +75,12 @@ iyokan-avx512: prepare
 	@echo "Building Iyokan (AVX512, -march=native, USE_AVX512=ON)..."
 	mkdir -p $(BUILDDIR)/Iyokan-avx512
 	cd $(BUILDDIR)/Iyokan-avx512 && \
-		if [ ! -f CMakeCache.txt ]; then cmake \
+		cmake \
 			-DCMAKE_BUILD_TYPE="Release" \
 			-DIYOKAN_ENABLE_CUDA=$(ENABLE_CUDA) \
 			-DUSE_AVX512=ON \
 			$(IYOKAN_CMAKE_ARGS) \
-			"$(IYOKAN_SOURCE_ABS)"; fi && \
+			"$(IYOKAN_SOURCE_ABS)" && \
 		$(MAKE) iyokan iyokan-packet
 	cp -a $(BUILDDIR)/Iyokan-avx512/bin/iyokan $(BUILDDIR)/bin/iyokan
 	cp -a $(BUILDDIR)/Iyokan-avx512/bin/iyokan-packet $(BUILDDIR)/bin/iyokan-packet
@@ -96,12 +97,13 @@ tangor-avx2: prepare
 			-DIYOKAN_MARCH=x86-64-v3 \
 			-DUSE_AVX512=OFF \
 			-DTANGOR_KVSP_STARPU_GATE_OFFLOAD=ON \
-			-DTANGOR_USE_BUNDLED_STARPU=ON \
+			-DTANGOR_USE_BUNDLED_STARPU=$(TANGOR_USE_BUNDLED_STARPU) \
 			$(TANGOR_CMAKE_ARGS) \
 			"$(TANGOR_SOURCE_ABS)" && \
-		$(MAKE) iyokan iyokan-packet
+		$(MAKE) iyokan iyokan-packet tangor-tutti-keygen
 	cp -a $(BUILDDIR)/Tangor-avx2/bin/iyokan $(BUILDDIR)/bin/tangor-iyokan-avx2
 	cp -a $(BUILDDIR)/Tangor-avx2/bin/iyokan-packet $(BUILDDIR)/bin/tangor-iyokan-packet-avx2
+	cp -a $(BUILDDIR)/Tangor-avx2/bin/tangor-tutti-keygen $(BUILDDIR)/bin/tangor-tutti-keygen-avx2
 
 tangor-avx512: prepare
 	@echo "Building Tangor (AVX512, -march=native, USE_AVX512=ON)..."
@@ -112,12 +114,13 @@ tangor-avx512: prepare
 			-DIYOKAN_ENABLE_CUDA=$(ENABLE_CUDA) \
 			-DUSE_AVX512=ON \
 			-DTANGOR_KVSP_STARPU_GATE_OFFLOAD=ON \
-			-DTANGOR_USE_BUNDLED_STARPU=ON \
+			-DTANGOR_USE_BUNDLED_STARPU=$(TANGOR_USE_BUNDLED_STARPU) \
 			$(TANGOR_CMAKE_ARGS) \
 			"$(TANGOR_SOURCE_ABS)" && \
-		$(MAKE) iyokan iyokan-packet
+		$(MAKE) iyokan iyokan-packet tangor-tutti-keygen
 	cp -a $(BUILDDIR)/Tangor-avx512/bin/iyokan $(BUILDDIR)/bin/tangor-iyokan
 	cp -a $(BUILDDIR)/Tangor-avx512/bin/iyokan-packet $(BUILDDIR)/bin/tangor-iyokan-packet
+	cp -a $(BUILDDIR)/Tangor-avx512/bin/tangor-tutti-keygen $(BUILDDIR)/bin/tangor-tutti-keygen
 
 cahp-sim: prepare
 	@echo "Building cahp-sim..."

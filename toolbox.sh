@@ -42,9 +42,9 @@ case "$1" in
     copy )
         [ $# -eq 2 ] || ( echo "Usage: $0 copy VERSION"; exit 1 )
         # Helper: populate a release directory with binaries and licenses.
-        # Usage: _copy_release_dir DESTDIR IYOKAN_BIN IYOKAN_PACKET_BIN TANGOR_BIN TANGOR_PACKET_BIN STARPU_LIB_DIR
+        # Usage: _copy_release_dir DESTDIR IYOKAN_BIN IYOKAN_PACKET_BIN TANGOR_BIN TANGOR_PACKET_BIN TANGOR_TUTTI_KEYGEN_BIN STARPU_LIB_DIR
         _copy_release_dir() {
-            local destdir="$1" iyokan_bin="$2" iyokan_packet_bin="$3" tangor_bin="$4" tangor_packet_bin="$5" starpu_lib_dir="$6"
+            local destdir="$1" iyokan_bin="$2" iyokan_packet_bin="$3" tangor_bin="$4" tangor_packet_bin="$5" tangor_tutti_keygen_bin="$6" starpu_lib_dir="$7"
             # The LLVM build directory contains the full developer tool suite
             # (debuggers, analyzers, IR tools, etc.).  A KVSP release only
             # needs the CAHP compiler/linker path and the demo size utility.
@@ -75,13 +75,15 @@ case "$1" in
             # Place the variant-specific iyokan binaries as the canonical names.
             cp -a "$iyokan_bin"          "$destdir/bin/iyokan"
             cp -a "$iyokan_packet_bin"   "$destdir/bin/iyokan-packet"
-            cp -a "$tangor_bin"          "$destdir/bin/tangor-iyokan"
-            cp -a "$tangor_packet_bin"   "$destdir/bin/tangor-iyokan-packet"
+            cp -a "$tangor_bin"               "$destdir/bin/tangor-iyokan"
+            cp -a "$tangor_packet_bin"        "$destdir/bin/tangor-iyokan-packet"
+            cp -a "$tangor_tutti_keygen_bin"  "$destdir/bin/tangor-tutti-keygen"
             # Remove the variant-suffixed binaries from the release directory.
             rm -f "$destdir"/bin/iyokan-avx2 "$destdir"/bin/iyokan-avx512
             rm -f "$destdir"/bin/iyokan-packet-avx2 "$destdir"/bin/iyokan-packet-avx512
             rm -f "$destdir"/bin/tangor-iyokan-avx2 "$destdir"/bin/tangor-iyokan-avx512
             rm -f "$destdir"/bin/tangor-iyokan-packet-avx2 "$destdir"/bin/tangor-iyokan-packet-avx512
+            rm -f "$destdir"/bin/tangor-tutti-keygen-avx2 "$destdir"/bin/tangor-tutti-keygen-avx512
             strip "$destdir"/bin/* || true
             find \
                 Alexandrite \
@@ -108,6 +110,7 @@ case "$1" in
                 bin/iyokan-packet \
                 bin/tangor-iyokan \
                 bin/tangor-iyokan-packet \
+                bin/tangor-tutti-keygen \
                 README.md \
                 demo.bash \
                 share/kvsp/alexandrite.toml \
@@ -134,6 +137,7 @@ case "$1" in
             build/bin/iyokan-packet \
             build/bin/tangor-iyokan \
             build/bin/tangor-iyokan-packet \
+            build/bin/tangor-tutti-keygen \
             build/Tangor-avx512/starpu-install/lib
         # AVX2 release
         _copy_release_dir "kvsp_v$2-avx2" \
@@ -141,6 +145,7 @@ case "$1" in
             build/bin/iyokan-packet-avx2 \
             build/bin/tangor-iyokan-avx2 \
             build/bin/tangor-iyokan-packet-avx2 \
+            build/bin/tangor-tutti-keygen-avx2 \
             build/Tangor-avx2/starpu-install/lib
         ;;
 

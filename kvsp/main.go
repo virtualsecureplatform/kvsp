@@ -159,6 +159,41 @@ func selectBackend(name string) error {
 	}
 }
 
+func defaultTuttiKeyPath(bkeyPath string) string {
+	return bkeyPath + ".tutti"
+}
+
+func validateRamBackend(name string) (string, error) {
+	if name == "" {
+		return "", nil
+	}
+	normalized := strings.ToLower(name)
+	switch normalized {
+	case "auto", "ckks", "tutti", "gpu_tutti", "gpu_tfhe", "cpu_tutti", "cpu_tfhe", "legacy":
+		return normalized, nil
+	default:
+		return "", fmt.Errorf("unknown RAM backend %q (expected auto, ckks, tutti, gpu_tutti, gpu_tfhe, cpu_tutti, cpu_tfhe, or legacy)", name)
+	}
+}
+
+func buildTangorRamEnv(ramBackend, tuttiKey string) ([]string, error) {
+	if (ramBackend != "" || tuttiKey != "") && evaluatorBackend != "tangor" {
+		return nil, errors.New("--ram-backend and --tutti-key are only supported with --backend tangor")
+	}
+	normalized, err := validateRamBackend(ramBackend)
+	if err != nil {
+		return nil, err
+	}
+	var env []string
+	if normalized != "" {
+		env = append(env, "TANGOR_RAM_BACKEND="+normalized)
+	}
+	if tuttiKey != "" {
+		env = append(env, "TANGOR_TUTTI_KEY="+tuttiKey)
+	}
+	return env, nil
+}
+
 func stripCompilerCPUArgs(args []string) (cpuProfile, []string, error) {
 	cpuName := ""
 	cahpCPUName := ""
@@ -269,6 +304,8 @@ func getPathOf(name string) (string, error) {
 			} else {
 				path = "iyokan-packet"
 			}
+		case "TANGOR-TUTTI-KEYGEN":
+			path = "tangor-tutti-keygen"
 		default:
 			return "", errors.New("Invalid name")
 		}
@@ -292,6 +329,8 @@ func getPathOf(name string) (string, error) {
 				fallback = "tangor-iyokan-avx2"
 			case "IYOKAN-PACKET":
 				fallback = "tangor-iyokan-packet-avx2"
+			case "TANGOR-TUTTI-KEYGEN":
+				fallback = "tangor-tutti-keygen-avx2"
 			}
 			if fallback != "" {
 				fallbackPath, err := prefixExecDir(fallback)
@@ -431,7 +470,14 @@ func execCmdImpl(name string, args []string) *exec.Cmd {
 }
 
 func execCmd(name string, args []string) error {
+	return execCmdWithEnv(name, args, nil)
+}
+
+func execCmdWithEnv(name string, args []string, extraEnv []string) error {
 	cmd := execCmdImpl(name, args)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	return cmd.Run()
@@ -453,7 +499,20 @@ func runIyokanPacket(args ...string) (string, error) {
 	return outCmd(path, args)
 }
 
+func runTangorTuttiKeygen(args ...string) error {
+	path, err := getPathOf("TANGOR-TUTTI-KEYGEN")
+	if err != nil {
+		return err
+	}
+
+	return execCmd(path, args)
+}
+
 func runIyokan(args0 []string, args1 []string) error {
+	return runIyokanWithEnv(args0, args1, nil)
+}
+
+func runIyokanWithEnv(args0 []string, args1 []string, extraEnv []string) error {
 	iyokanPath, err := getPathOf("IYOKAN")
 	if err != nil {
 		return err
@@ -461,7 +520,7 @@ func runIyokan(args0 []string, args1 []string) error {
 
 	// Run iyokan
 	args := append(args0, args1...)
-	return execCmd(iyokanPath, args)
+	return execCmdWithEnv(iyokanPath, args, extraEnv)
 }
 
 func packELF(
@@ -903,6 +962,8 @@ func doGenbkey() error {
 	var (
 		inputFileName  = fs.String("i", "", "Input file name (secret key)")
 		outputFileName = fs.String("o", "", "Output file name (bootstrapping key)")
+		tutti          = fs.Bool("tutti", true, "Generate companion TUTTI CKKS RAM refresh key (<out>.tutti) for Tangor")
+		tuttiKeyFile   = fs.String("tutti-key", "", "Output file name for TUTTI CKKS RAM refresh key (default: <out>.tutti)")
 	)
 	backend := addBackendFlag(fs)
 	err := fs.Parse(os.Args[2:])
@@ -915,12 +976,28 @@ func doGenbkey() error {
 	if *inputFileName == "" || *outputFileName == "" {
 		return errors.New("Specify -i and -o options properly")
 	}
+	if *tuttiKeyFile != "" && evaluatorBackend != "tangor" {
+		return errors.New("--tutti-key is only supported with --backend tangor")
+	}
 
 	_, err = runIyokanPacket("genevalkey",
 		"--in", *inputFileName,
 		"--out", *outputFileName)
+	if err != nil {
+		return err
+	}
 
-	return err
+	if evaluatorBackend == "tangor" && *tutti {
+		tuttiOut := *tuttiKeyFile
+		if tuttiOut == "" {
+			tuttiOut = defaultTuttiKeyPath(*outputFileName)
+		}
+		if err := runTangorTuttiKeygen("-i", *inputFileName, "-o", tuttiOut); err != nil {
+			return fmt.Errorf("failed to generate TUTTI CKKS RAM refresh key (use --tutti=false to skip): %w", err)
+		}
+	}
+
+	return nil
 }
 
 func doPlainpacket() error {
@@ -961,6 +1038,8 @@ func doRun() error {
 		numGPU           = fs.Uint("g", 0, "Number of GPUs (Unspecify or set 0 for CPU mode)")
 		snapshotFileName = fs.String("snapshot", "", "Snapshot file name to write in")
 		quiet            = fs.Bool("quiet", false, "Be quiet")
+		ramBackend       = fs.String("ram-backend", "", "Tangor RAM backend: auto, gpu_tutti, gpu_tfhe, cpu_tutti, cpu_tfhe, or legacy")
+		tuttiKeyFile     = fs.String("tutti-key", "", "Path to Tangor TUTTI CKKS RAM refresh key (default: <bkey>.tutti if present)")
 		iyokanArgs       arrayFlags
 	)
 	cpuName, cahpCPUName := addCPUFlags(fs)
@@ -971,6 +1050,10 @@ func doRun() error {
 		return err
 	}
 	if err := selectBackend(*backend); err != nil {
+		return err
+	}
+	extraEnv, err := buildTangorRamEnv(*ramBackend, *tuttiKeyFile)
+	if err != nil {
 		return err
 	}
 	profile, err := resolveCPU(*cpuName, *cahpCPUName)
@@ -996,7 +1079,7 @@ func doRun() error {
 		args = append(args, "--enable-gpu", "--gpu_num", fmt.Sprint(*numGPU))
 	}
 
-	return runIyokanTFHE(*nClocks, *bkeyFileName, *outputFileName, *snapshotFileName, *quiet, args, iyokanArgs)
+	return runIyokanTFHE(*nClocks, *bkeyFileName, *outputFileName, *snapshotFileName, *quiet, args, iyokanArgs, extraEnv)
 }
 
 func doResume() error {
@@ -1007,8 +1090,11 @@ func doResume() error {
 		bkeyFileName     = fs.String("bkey", "", "Bootstrapping key file name")
 		inputFileName    = fs.String("i", "", "Snapshot file to resume from")
 		outputFileName   = fs.String("o", "", "Output file name (encrypted)")
+		numGPU           = fs.Uint("g", 0, "Number of GPUs (Unspecify or set 0 for CPU mode)")
 		snapshotFileName = fs.String("snapshot", "", "Snapshot file name to write in")
 		quiet            = fs.Bool("quiet", false, "Be quiet")
+		ramBackend       = fs.String("ram-backend", "", "Tangor RAM backend: auto, gpu_tutti, gpu_tfhe, cpu_tutti, cpu_tfhe, or legacy")
+		tuttiKeyFile     = fs.String("tutti-key", "", "Path to Tangor TUTTI CKKS RAM refresh key (default: <bkey>.tutti if present)")
 		iyokanArgs       arrayFlags
 	)
 	backend := addBackendFlag(fs)
@@ -1020,6 +1106,10 @@ func doResume() error {
 	if err := selectBackend(*backend); err != nil {
 		return err
 	}
+	extraEnv, err := buildTangorRamEnv(*ramBackend, *tuttiKeyFile)
+	if err != nil {
+		return err
+	}
 
 	if *nClocks == 0 || *bkeyFileName == "" || *inputFileName == "" || *outputFileName == "" {
 		return errors.New("Specify -c, -bkey, -i, and -o options properly")
@@ -1028,10 +1118,13 @@ func doResume() error {
 	args := []string{
 		"--resume", *inputFileName,
 	}
-	return runIyokanTFHE(*nClocks, *bkeyFileName, *outputFileName, *snapshotFileName, *quiet, args, iyokanArgs)
+	if *numGPU > 0 {
+		args = append(args, "--gpu_num", fmt.Sprint(*numGPU))
+	}
+	return runIyokanTFHE(*nClocks, *bkeyFileName, *outputFileName, *snapshotFileName, *quiet, args, iyokanArgs, extraEnv)
 }
 
-func runIyokanTFHE(nClocks uint, bkeyFileName string, outputFileName string, snapshotFileName string, quiet bool, otherArgs0 []string, otherArgs1 []string) error {
+func runIyokanTFHE(nClocks uint, bkeyFileName string, outputFileName string, snapshotFileName string, quiet bool, otherArgs0 []string, otherArgs1 []string, extraEnv []string) error {
 	var err error
 
 	if snapshotFileName == "" {
@@ -1051,7 +1144,7 @@ func runIyokanTFHE(nClocks uint, bkeyFileName string, outputFileName string, sna
 	}
 	args = append(args, otherArgs0...)
 	args = append(args, otherArgs1...)
-	if err = runIyokan(args, []string{}); err != nil {
+	if err = runIyokanWithEnv(args, []string{}, extraEnv); err != nil {
 		return err
 	}
 
